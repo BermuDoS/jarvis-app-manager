@@ -10,6 +10,16 @@ pub struct MountInfo {
     pub free_bytes: Option<u64>,
 }
 
+const PSEUDO_FILESYSTEMS: &[&str] = &[
+    "proc", "sysfs", "tmpfs", "devtmpfs", "devpts", "cgroup", "cgroup2",
+    "securityfs", "pstore", "debugfs", "tracefs", "configfs", "fusectl",
+    "mqueue", "bpf", "rpc_pipefs", "autofs", "nsfs",
+];
+
+fn is_storage_mount(mount: &MountInfo) -> bool {
+    !PSEUDO_FILESYSTEMS.contains(&mount.fs_type.as_str())
+}
+
 pub fn unescape_mount_field(value: &str) -> String {
     let bytes = value.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -66,7 +76,7 @@ fn free_bytes(_path: &str) -> Option<u64> { None }
 
 pub fn scan() -> Vec<MountInfo> {
     let Ok(input) = std::fs::read_to_string("/proc/self/mountinfo") else { return Vec::new() };
-    parse_mountinfo(&input).into_iter().map(|mut mount| {
+    parse_mountinfo(&input).into_iter().filter(is_storage_mount).map(|mut mount| {
         mount.free_bytes = free_bytes(&mount.mount_point);
         mount
     }).collect()
@@ -121,5 +131,13 @@ mod tests {
     #[test]
     fn ignores_malformed_mountinfo_lines() {
         assert!(parse_mountinfo("not a mount record\n1 2 3:4 / / rw").is_empty());
+    }
+
+    #[test]
+    fn excludes_kernel_pseudo_filesystems_from_storage_inventory() {
+        let mounts = parse_mountinfo("1 0 0:1 / /proc rw - proc proc rw\n2 0 8:1 / /mnt/usb rw - vfat /dev/sda1 rw");
+        let visible = mounts.into_iter().filter(is_storage_mount).collect::<Vec<_>>();
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].mount_point, "/mnt/usb");
     }
 }

@@ -26,13 +26,14 @@ fn log_path() -> PathBuf { data_dir().join(FILE_NAME) }
 fn timestamp() -> String {
     let seconds = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as libc::c_long;
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    let mut output = [0u8; 32];
+    let mut output = [0 as libc::c_char; 32];
     let ptr = unsafe { libc::localtime_r(&seconds, &mut tm) };
     if ptr.is_null() { return format!("unix:{seconds}"); }
     let format = b"%Y-%m-%d %H:%M:%S\0";
     let len = unsafe { libc::strftime(output.as_mut_ptr(), output.len(), format.as_ptr().cast(), &tm) };
     if len == 0 { return format!("unix:{seconds}"); }
-    String::from_utf8_lossy(&output[..len]).into_owned()
+    let bytes = unsafe { std::slice::from_raw_parts(output.as_ptr().cast::<u8>(), len) };
+    String::from_utf8_lossy(bytes).into_owned()
 }
 
 pub fn sanitize(input: &str, max_chars: usize) -> String {

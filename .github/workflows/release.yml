@@ -1,0 +1,39 @@
+name: Release plugin
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  arm64:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@cross
+      - name: Build ARM64 plugin
+        run: cross build --release --locked --target aarch64-unknown-linux-musl
+      - name: Package and verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp plugin.json target/aarch64-unknown-linux-musl/release/jarvis-app-manager dist/
+          file dist/jarvis-app-manager
+          readelf -h dist/jarvis-app-manager | grep -q 'AArch64'
+          chmod 0755 dist/jarvis-app-manager
+          (cd dist && zip -9 -j ../jarvis-plugin-arm64.zip plugin.json jarvis-app-manager)
+          unzip -t jarvis-plugin-arm64.zip
+          sha256sum jarvis-plugin-arm64.zip > jarvis-plugin-arm64.zip.sha256
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            jarvis-plugin-arm64.zip
+            jarvis-plugin-arm64.zip.sha256

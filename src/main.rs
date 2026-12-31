@@ -10,6 +10,8 @@ impl Plugin for AppManager {
         let result = match method {
             "panel.page.render" => Ok(page_render()),
             "panel.action" => Ok(panel_action(&params)),
+            "storage.snapshot" => Ok(storage::as_json()),
+            "backends.detect" => Ok(backends::as_json()),
             _ => Ok(Value::Null),
         };
         Box::pin(async move { result })

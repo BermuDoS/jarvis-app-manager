@@ -25,9 +25,6 @@ struct State {
     message: String,
     pending: Option<Pending>,
     clear_step: Option<String>,
-    installed_info: String,
-    catalog_info: String,
-    entware_info: String,
     installed_options: Vec<PackageOption>,
     catalog_options: Vec<PackageOption>,
 }
@@ -67,13 +64,6 @@ fn finish(state: &Arc<Mutex<State>>, slot: &'static str, result: Result<String, 
         let mut state = state.lock().unwrap();
         state.running = false;
         state.message = shown.clone();
-        match slot {
-            "installed" => state.installed_info = shown.clone(),
-            "catalog" => state.catalog_info = shown.clone(),
-            "entware" => state.entware_info = shown.clone(),
-            "operation" => {}
-            _ => {}
-        }
     }
     journal::record("Менеджер", slot, result_name, &detail);
 }
@@ -93,9 +83,6 @@ impl AppManager {
                 message: "Готов к работе. Состояние обновляется автоматически.".into(),
                 pending: None,
                 clear_step: None,
-                installed_info: "Нажми «Проверить установленные приложения».".into(),
-                catalog_info: "Нажми «Найти приложение в каталоге» и введи поисковое слово.".into(),
-                entware_info: backends::friendly_report(),
                 installed_options: Vec::new(),
                 catalog_options: Vec::new(),
             })),
@@ -120,6 +107,9 @@ impl AppManager {
         if action == "show-journal" {
             journal::record("Журнал", "Просмотр", "Готово", "Пользователь открыл журнал событий.");
             return msg(&journal::preview());
+        }
+        if action == "show-glossary" {
+            return msg(glossary::text());
         }
         if action == "clear-journal" {
             if step.is_empty() {
@@ -185,7 +175,6 @@ impl AppManager {
             let query = value.trim().to_owned();
             state.running = true;
             state.message = format!("Ищу приложения по запросу «{query}»…");
-            state.catalog_info = state.message.clone();
             drop(state);
             journal::record("Каталог", "Поиск", "Начато", &query);
             let shared = self.state.clone();
@@ -198,7 +187,7 @@ impl AppManager {
                     Err(error) => finish(&shared, "catalog", Err(error)),
                 }
             });
-            return msg("Поиск запущен. Результаты появятся в разделе «Каталог приложений».");
+            return msg("Поиск запущен. Когда он завершится, нажми «Результат последней операции».");
         }
 
         if matches!(action, "list-yam" | "list-opkg") && step.is_empty() {
@@ -237,7 +226,7 @@ impl AppManager {
                     }
                 }
             });
-            return msg("Проверка запущена. Результат появится на этой странице.");
+            return msg("Проверка запущена. Когда она завершится, нажми «Результат последней операции».");
         }
 
         if matches!(action, "yam-install" | "yam-remove") {
@@ -306,7 +295,7 @@ impl AppManager {
                     }
                 }
             });
-            return msg("Проверка запущена. Подробный результат появится в поле «Состояние операции».");
+            return msg("Проверка запущена. Когда она завершится, нажми «Результат последней операции».");
         }
 
         if action == "apply-plan" {
@@ -358,12 +347,10 @@ impl AppManager {
                 let inventory = if result.is_ok() { yam::list().await.ok() } else { None };
                 finish(&shared, "operation", result);
                 if let Some(inventory) = inventory {
-                    let mut state = shared.lock().unwrap();
-                    state.installed_info = inventory.summary;
-                    state.installed_options = inventory.options;
+                    shared.lock().unwrap().installed_options = inventory.options;
                 }
             });
-            return msg("Операция запущена. Следи за полем «Состояние операции».");
+            return msg("Операция запущена. Чтобы узнать итог, нажми «Результат последней операции».");
         }
 
         journal::record("Менеджер", "Неизвестная команда", "Отклонено", action);
@@ -371,51 +358,7 @@ impl AppManager {
     }
 
     fn page_render(&self) -> Value {
-        let state = self.state.lock().unwrap();
-        let mut options = vec![json!({
-            "value": "auto",
-            "label": "Автоматически — использовать место, где установлен YAM"
-        })];
-        if let Ok(path) = std::fs::canonicalize("/data/yam") {
-            if let Some(path) = path.to_str() {
-                let mounts = storage::all_mounts();
-                if let Ok(mount) = storage::install_mount(&mounts, path) {
-                    options.push(json!({"value": mount.mount_point, "label": "Внутренняя память — текущее место установки YAM"}));
-                }
-            }
-        }
-        json!({
-            "fields": {
-                "preferred_storage": {
-                    "options": options,
-                    "hint": "Сейчас YAM установлен во внутренней памяти. USB и microSD отображаются ниже; перенос туда пока не поддерживается."
-                },
-                "status_view": {
-                    "hint": state.message
-                },
-                "storage_view": {
-                    "hint": storage::friendly_report()
-                },
-                "installed_view": {
-                    "hint": state.installed_info
-                },
-                "catalog_view": {
-                    "hint": state.catalog_info
-                },
-                "entware_view": {
-                    "hint": state.entware_info
-                },
-                "journal_view": {
-                    "hint": journal::recent(30)
-                },
-                "system_view": {
-                    "hint": journal::station_recent(20)
-                },
-                "glossary_view": {
-                    "hint": glossary::text()
-                }
-            }
-        })
+        json!({ "fields": {} })
     }
 }
 
@@ -498,11 +441,19 @@ mod tests {
     }
 
     #[test]
-    fn live_page_exposes_storage_packages_logs_and_glossary() {
+    fn live_page_hides_internal_settings_and_uses_action_results() {
         let app = AppManager::new(&Map::new());
         let page = app.page_render();
+        assert_eq!(page["fields"].as_object().unwrap().len(), 0);
         for field in ["status_view", "storage_view", "installed_view", "catalog_view", "entware_view", "journal_view", "system_view", "glossary_view"] {
-            assert!(page["fields"][field].is_object(), "missing {field}");
+            assert!(page["fields"].get(field).is_none(), "unexpected visible field {field}");
         }
+    }
+
+    #[test]
+    fn glossary_is_available_on_demand_as_an_action_result() {
+        let app = AppManager::new(&Map::new());
+        let result = app.action(&json!({"action":"show-glossary"}));
+        assert!(result["message"].as_str().unwrap().contains("Память — место"));
     }
 }

@@ -1,0 +1,19 @@
+[package]
+name = "jarvis-app-manager"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Modular Rust system and application manager plugin for YaJarvis"
+
+[dependencies]
+jarvis-plugin-sdk = { git = "https://github.com/newfpv/YaJarvis", rev = "123a8b42fc7460e5f61aa733278c45139b26af29", package = "jarvis-plugin-sdk", features = ["process"] }
+libc = "0.2"
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "macros", "process", "sync", "time"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

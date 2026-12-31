@@ -1,0 +1,31 @@
+{
+  "id": "app-manager",
+  "name": "Менеджер приложений",
+  "version": "0.1.0",
+  "description": "Диагностика накопителей и доступных пакетных менеджеров. Установка пакетов будет включаться после проверки совместимости.",
+  "author": "BermuDoS",
+  "homepage": "https://github.com/BermuDoS/jarvis-app-manager",
+  "kind": "rust",
+  "main": "jarvis-app-manager",
+  "arch": "arm64",
+  "api": 1,
+  "category": "system",
+  "types": ["other"],
+  "icon": "shield",
+  "min_core": "0.11.9",
+  "live_page": true,
+  "settings": [
+    {
+      "key": "preferred_storage",
+      "label": "Предпочитаемый накопитель",
+      "type": "select",
+      "default": "auto",
+      "required": false,
+      "hint": "Пока используется только для выбора целевого накопителя в интерфейсе. Установка пакетов появится после проверки файловой системы и прав."
+    }
+  ],
+  "actions": [
+    { "id": "scan-storage", "label": "Проверить накопители" },
+    { "id": "detect-backends", "label": "Найти пакетные менеджеры" }
+  ]
+}

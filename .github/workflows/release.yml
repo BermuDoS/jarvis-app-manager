@@ -18,6 +18,8 @@ jobs:
           targets: aarch64-unknown-linux-musl
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@cross
+      - name: Run tests
+        run: cargo test --locked
       - name: Build ARM64 plugin
         run: cross build --release --locked --target aarch64-unknown-linux-musl
       - name: Package and verify

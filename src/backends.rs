@@ -10,7 +10,7 @@ pub struct Backend {
 
 const CANDIDATES: &[(&str, &str, &[&str])] = &[
     ("opkg", "Entware / opkg", &["/opt/bin/opkg", "/opt/sbin/opkg", "/usr/bin/opkg", "/usr/sbin/opkg"]),
-    ("yam", "YAM", &["/opt/bin/yam", "/opt/sbin/yam", "/usr/bin/yam", "/usr/local/bin/yam"]),
+    ("yam", "YAM", &["/data/yam/bin/yam-run", "/data/yam/bin/yam", "/opt/bin/yam", "/opt/sbin/yam", "/usr/bin/yam", "/usr/local/bin/yam"]),
 ];
 
 fn is_executable(path: &str) -> bool {
@@ -24,7 +24,7 @@ pub fn scan() -> Vec<Backend> {
         Backend {
             id,
             name,
-            status: if found.is_some() { "обнаружен (CLI ещё не проверен)" } else { "не обнаружен в стандартных путях" }.to_owned(),
+            status: if found.is_some() { "обнаружен; проверь список пакетов" } else { "не обнаружен в стандартных путях" }.to_owned(),
             path: found.map(|path| (*path).to_owned()),
         }
     }).collect()

@@ -27,4 +27,20 @@ jobs:
           targets: aarch64-unknown-linux-musl
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@cross
-      - run: cross build --release --target aarch64-unknown-linux-musl
+      - run: cross build --release --locked --target aarch64-unknown-linux-musl
+      - name: Pack development artifact (not a release)
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp plugin.json target/aarch64-unknown-linux-musl/release/jarvis-app-manager dist/
+          chmod 0755 dist/jarvis-app-manager
+          readelf -h dist/jarvis-app-manager | grep -q AArch64
+          (cd dist && zip -9 -j ../jarvis-plugin-arm64.zip plugin.json jarvis-app-manager)
+          unzip -t jarvis-plugin-arm64.zip
+          sha256sum jarvis-plugin-arm64.zip > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-arm64-dev
+          path: |
+            jarvis-plugin-arm64.zip
+            SHA256SUMS

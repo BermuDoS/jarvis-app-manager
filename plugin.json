@@ -1,7 +1,7 @@
 {
   "id": "app-manager",
   "name": "Менеджер приложений",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Понятное управление приложениями, памятью станции и журналами работы.",
   "author": "BermuDoS",
   "homepage": "https://github.com/BermuDoS/jarvis-app-manager",

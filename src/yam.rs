@@ -100,12 +100,22 @@ fn parse_plan(s: &str, name: &str, inventory: &Inventory) -> Result<(String,Stri
     }
     selected.ok_or("Запрошенный пакет отсутствует в плане".into())
 }
-fn inspect_index(raw: &str, name: &str, version: &str, url: &str) -> Result<(u64,String),String> {
+fn inspect_index(raw: &str, name: &str, version: &str, url: &str, inventory: &Inventory) -> Result<(u64,String),String> {
     let index: Value = serde_json::from_str(raw).map_err(|_| "Неверный индекс YAM")?;
     if index["format"] != 2 || index["name"] != name { return Err("Неизвестный формат индекса".into()); }
     let ver = &index["versions"][version];
-    if !ver.is_object() || ver["replaces"].as_array().is_none_or(|a| !a.is_empty()) {
-        return Err("Замена пакетов или неизвестный контракт метаданных запрещены".into());
+    if !ver.is_object() {
+        return Err("Не найдены сведения о выбранной версии приложения".into());
+    }
+    for field in ["conflicts", "replaces"] {
+        let entries = ver[field].as_array().ok_or("Каталог не содержит полный список конфликтов и замен")?;
+        for entry in entries {
+            let related = entry.as_str().filter(|name| valid_name(name))
+                .ok_or("Каталог содержит некорректное имя конфликтующего приложения")?;
+            if inventory.contains_key(related) {
+                return Err(format!("Установка небезопасна: приложение конфликтует с уже установленным компонентом {}.", friendly_package_name(related)));
+            }
+        }
     }
     let artifact = ver["artifacts"].get("plum").or_else(|| ver["artifacts"].get("any")).ok_or("Нет артефакта Plum")?;
     if artifact["arch"] != "aarch64" || artifact["url"] != url { return Err("Артефакт не совпадает с планом".into()); }
@@ -273,7 +283,7 @@ async fn prepare_with(cli: &impl Cli, op: Operation, name: &str, selected: &str)
             let resolved = cli.run(&["plan",name],45).await?;
             let (version,url) = parse_plan(&resolved,name,&inv)?;
             let raw = cli.run(&["info",name],45).await?;
-            let (archive,hash) = inspect_index(&raw,name,&version,&url)
+            let (archive,hash) = inspect_index(&raw,name,&version,&url,&inv)
                 .map_err(|error| format!("Не удалось безопасно проверить приложение: {error}"))?;
             storage::check_budget(&mount,archive)?;
             (version,archive,hash,resolved)
@@ -328,10 +338,17 @@ mod tests {
     }
     #[test] fn validates_signed_index_shape() {
         let hash = "a".repeat(64);
-        let mut v = serde_json::json!({"format":2,"name":"a/test","versions":{"1.0.0":{"replaces":[],"artifacts":{"plum":{"arch":"aarch64","url":"p2","size":50,"sha256":hash}}}}});
-        assert_eq!(inspect_index(&v.to_string(),"a/test","1.0.0","p2").unwrap().0,50);
-        v["versions"]["1.0.0"]["replaces"] = serde_json::json!(["yam/luna"]);
-        assert!(inspect_index(&v.to_string(),"a/test","1.0.0","p2").is_err());
+        let inventory = parse_inventory("yam/luna\t0.2.43\tplum\n").unwrap();
+        let mut v = serde_json::json!({"format":2,"name":"a/test","versions":{"1.0.0":{"conflicts":[],"replaces":[],"artifacts":{"plum":{"arch":"aarch64","url":"p2","size":50,"sha256":hash}}}}});
+        assert_eq!(inspect_index(&v.to_string(),"a/test","1.0.0","p2",&inventory).unwrap().0,50);
+        v["versions"]["1.0.0"]["replaces"] = serde_json::json!(["legacy/old"]);
+        assert_eq!(inspect_index(&v.to_string(),"a/test","1.0.0","p2",&inventory).unwrap().0,50);
+        let with_replaced = parse_inventory("yam/luna\t0.2.43\tplum\nlegacy/old\t1.0.0\tplum\n").unwrap();
+        assert!(inspect_index(&v.to_string(),"a/test","1.0.0","p2",&with_replaced).is_err());
+        v["versions"]["1.0.0"]["conflicts"] = serde_json::json!(["yam/luna"]);
+        assert!(inspect_index(&v.to_string(),"a/test","1.0.0","p2",&inventory).is_err());
+        v["versions"]["1.0.0"]["conflicts"] = serde_json::json!("not-an-array");
+        assert!(inspect_index(&v.to_string(),"a/test","1.0.0","p2",&inventory).is_err());
     }
     #[test] fn parses_catalog_search_results_and_rejects_unknown_rows() {
         let rows = parse_catalog("author/tool\t1.2.0\tПростая утилита\nauthor/other\t2.0.0\tЕщё одна утилита\n").unwrap();
@@ -373,7 +390,7 @@ mod tests {
                 ["doctor"] => Ok("OK".into()),
                 ["registry","list"] => Ok("official\thttps://fixture.invalid\n".into()),
                 ["plan","a/test"] => Ok("yam/luna\t0.2.43\tp1\na/test\t1.0.0\tp2\n".into()),
-                ["info","a/test"] => Ok(serde_json::json!({"format":2,"name":"a/test","versions":{"1.0.0":{"replaces":[],"artifacts":{"plum":{"arch":"aarch64","url":"p2","size":50,"sha256":"a".repeat(64)}}}}}).to_string()),
+                ["info","a/test"] => Ok(serde_json::json!({"format":2,"name":"a/test","versions":{"1.0.0":{"conflicts":[],"replaces":[],"artifacts":{"plum":{"arch":"aarch64","url":"p2","size":50,"sha256":"a".repeat(64)}}}}}).to_string()),
                 ["install","a/test@1.0.0"] => { if !self.mismatch { items.insert("a/test".into(),"1.0.0".into()); } Ok("Installed".into()) },
                 ["remove","a/test"] => {items.remove("a/test"); Ok("Removed".into())},
                 _ => Err("unexpected CLI".into())

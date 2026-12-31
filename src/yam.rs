@@ -9,6 +9,18 @@ const BIN: &str = "/data/yam/bin/yam";
 const LIMIT: usize = 128 * 1024;
 type Inventory = BTreeMap<String, String>;
 
+#[derive(Debug, Clone)]
+pub struct PackageOption {
+    pub value: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct PackageReport {
+    pub summary: String,
+    pub options: Vec<PackageOption>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Operation { Install, Remove }
 impl Operation {
@@ -29,11 +41,22 @@ pub struct Plan {
 }
 impl Plan {
     pub fn summary(&self) -> String {
-        format!("{}: {} @ {}. Накопитель: {}. {}. Подтверди отдельной кнопкой.",
-            self.op.label(), self.name, self.version, self.mount,
+        format!("{}: {} — версия {}. Место: {}. {}. Подтверди отдельной кнопкой.",
+            self.op.label(), friendly_package_name(&self.name), self.version, storage::friendly_mount_label(&self.mount),
             if self.op == Operation::Install {
-                format!("Архив {:.2} MiB; расход оценочный, резерв 16 MiB; без новых зависимостей", self.archive as f64 / 1_048_576.0)
+                format!("Загрузка около {:.1} МБ; нужен дополнительный запас 16 МБ. Новых зависимостей нет", self.archive as f64 / 1_048_576.0)
             } else { "YAM проверит зависимости; без принудительного удаления".to_owned() })
+    }
+}
+
+fn friendly_package_name(name: &str) -> String {
+    match name {
+        "airplay/airplay-luna" => "AirPlay для станции".into(),
+        "airplay/music-light" => "Full Music".into(),
+        "duowave/gateway" => "Gateway — ИИ-ассистент".into(),
+        "tangenx/wakeword" => "Свои слова активации".into(),
+        "yam/luna" => "Luna — среда расширений".into(),
+        _ => name.to_owned(),
     }
 }
 
@@ -173,35 +196,69 @@ impl Cli for Live {
 async fn inventory(cli: &impl Cli) -> Result<Inventory,String> {
     parse_inventory(&cli.run(&["list"],15).await?)
 }
-pub async fn list() -> Result<String,String> {
+pub async fn list() -> Result<PackageReport,String> {
     let items = inventory(&Live).await?;
-    if items.is_empty() { return Ok("YAM: установленных пакетов нет.".into()); }
-    Ok(items.iter().map(|(n,v)| format!("{n} {v}")).collect::<Vec<_>>().join("\n"))
+    let doctor = run(&["doctor"],15).await?;
+    if items.is_empty() {
+        return Ok(PackageReport { summary: format!("Установленных приложений нет.\nПроверка состояния: {}",clean(&doctor)), options: Vec::new() });
+    }
+    let names = items.iter().map(|(n,v)| format!("{} — версия {v}",friendly_package_name(n))).collect::<Vec<_>>().join("\n");
+    let options = items.iter().filter(|(name,_)| !protected(name)).map(|(name,version)| PackageOption {
+        value: name.clone(),
+        label: format!("{} — версия {version}",friendly_package_name(name)),
+    }).collect();
+    Ok(PackageReport { summary: format!("Установленные приложения:\n{names}\n\nПроверка состояния: {}",clean(&doctor)), options })
 }
-pub async fn catalog() -> Result<String,String> {
-    let output = run(&["search",""],45).await?;
-    let items = output.lines().filter_map(|line| {
-        let mut v = line.split('\t');
-        let name = v.next()?; let version = v.next()?;
-        (valid_name(name) && valid_version(version)).then(|| format!("{name} {version}"))
-    }).collect::<Vec<_>>();
-    Ok(if items.is_empty() {"В реестре не найдено пакетов.".into()} else {items.join("\n")})
+fn parse_catalog(output: &str) -> Result<Vec<(String,String,String)>,String> {
+    let mut items = Vec::new();
+    for line in output.lines().filter(|line| !line.trim().is_empty()) {
+        let mut fields = line.splitn(3,'\t');
+        let name = fields.next().unwrap_or_default();
+        let version = fields.next().unwrap_or_default();
+        let description = fields.next().unwrap_or_default();
+        if !valid_name(name) || !valid_version(version) || description.is_empty() {
+            return Err("Каталог вернул строку в неизвестном формате. Обнови YAM и повтори проверку.".into());
+        }
+        items.push((name.to_owned(),version.to_owned(),clean(description)));
+        if items.len() >= 20 { break; }
+    }
+    Ok(items)
+}
+pub async fn catalog(query: &str) -> Result<PackageReport,String> {
+    let query = query.trim();
+    if query.is_empty() || query.len() > 64 || query.chars().any(char::is_control) {
+        return Err("Введи короткое слово для поиска (до 64 символов).".into());
+    }
+    let output = run(&["search",query],45).await?;
+    let items = parse_catalog(&output)?;
+    let query = query.chars().filter(|c| !c.is_control()).take(64).collect::<String>();
+    if items.is_empty() {
+        return Ok(PackageReport { summary: format!("По запросу «{query}» ничего не найдено. Попробуй другое слово."), options: Vec::new() });
+    }
+    let options = items.iter().map(|(name,version,_)| PackageOption {
+        value: name.clone(),
+        label: format!("{} — версия {version} ({name})",friendly_package_name(name)),
+    }).collect();
+    let summary = format!("Результаты поиска: {query}\n\n{}",items.iter().map(|(name,version,description)|
+        format!("{} — версия {version}\n{description}\nИмя для установки: {name}",friendly_package_name(name))
+    ).collect::<Vec<_>>().join("\n\n"));
+    Ok(PackageReport { summary, options })
 }
 pub async fn opkg_list() -> Result<String,String> {
-    let bin = "/opt/bin/opkg";
-    if !Path::new(bin).is_file() { return Err("Entware не найден: /opt/bin/opkg отсутствует.".into()); }
-    let mut version = command(bin); version.arg("--version");
-    let version = execute(version,10).await?;
-    let mut list = command(bin); list.arg("list-installed");
-    let items = execute(list,15).await?;
-    Ok(format!("{}\n{}\nУстановка Entware пока отключена.",clean(&version),clean(&items)))
+    let status = run(&["entware","status"],10).await?;
+    if status.trim() != "available" {
+        return Ok("Дополнительный каталог Entware не установлен или не настроен. Основной менеджер YAM продолжает работать.".into());
+    }
+    let items = run(&["entware","list"],20).await?;
+    Ok(if items.trim().is_empty() { "В Entware пока нет установленных программ.".into() }
+        else { format!("Установленные Linux-программы Entware:\n{}",clean(&items)) })
 }
 pub async fn prepare(op: Operation, name: &str, selected: &str) -> Result<Plan,String> {
     prepare_with(&Live,op,name,selected).await
 }
 async fn prepare_with(cli: &impl Cli, op: Operation, name: &str, selected: &str) -> Result<Plan,String> {
-    if !valid_name(name) { return Err("Нужно полное имя namespace/package (без путей, URL и флагов)".into()); }
-    if protected(name) { return Err("Защищённый системный/музыкальный пакет; изменение отключено".into()); }
+    if !valid_name(name) { return Err("Не удалось распознать приложение. Выбери его из списка каталога.".into()); }
+    if protected(name) { return Err("Это важный компонент станции или Full Music. Его нельзя удалить или заменить через этот менеджер.".into()); }
     cli.available()?;
     let mount = cli.target(selected)?;
     let inv = inventory(cli).await?;
@@ -210,13 +267,14 @@ async fn prepare_with(cli: &impl Cli, op: Operation, name: &str, selected: &str)
     let (version,archive,hash,resolved) = match op {
         Operation::Remove => (inv.get(name).ok_or("Пакет не установлен")?.clone(),0,String::new(),String::new()),
         Operation::Install => {
-            if inv.contains_key(name) { return Err("Пакет уже установлен; обновление пока отключено".into()); }
+            if inv.contains_key(name) { return Err("Это приложение уже установлено. Обновление через менеджер пока не поддерживается.".into()); }
             let registry = cli.run(&["registry","list"],15).await?;
             if !registry.lines().any(|l| l.starts_with("official\thttps://")) { return Err("Подписанный HTTPS-реестр official не настроен".into()); }
             let resolved = cli.run(&["plan",name],45).await?;
             let (version,url) = parse_plan(&resolved,name,&inv)?;
             let raw = cli.run(&["info",name],45).await?;
-            let (archive,hash) = inspect_index(&raw,name,&version,&url)?;
+            let (archive,hash) = inspect_index(&raw,name,&version,&url)
+                .map_err(|error| format!("Не удалось безопасно проверить приложение: {error}"))?;
             storage::check_budget(&mount,archive)?;
             (version,archive,hash,resolved)
         }
@@ -274,6 +332,14 @@ mod tests {
         assert_eq!(inspect_index(&v.to_string(),"a/test","1.0.0","p2").unwrap().0,50);
         v["versions"]["1.0.0"]["replaces"] = serde_json::json!(["yam/luna"]);
         assert!(inspect_index(&v.to_string(),"a/test","1.0.0","p2").is_err());
+    }
+    #[test] fn parses_catalog_search_results_and_rejects_unknown_rows() {
+        let rows = parse_catalog("author/tool\t1.2.0\tПростая утилита\nauthor/other\t2.0.0\tЕщё одна утилита\n").unwrap();
+        assert_eq!(rows.len(),2);
+        assert_eq!(rows[0].0, "author/tool");
+        assert_eq!(rows[0].1, "1.2.0");
+        assert!(rows[0].2.contains("Простая утилита"));
+        assert!(parse_catalog("unexpected output").is_err());
     }
     #[tokio::test] async fn command_runner_handles_exit_output_and_timeout() {
         let mut cmd=command("/bin/echo");cmd.arg("fixture");

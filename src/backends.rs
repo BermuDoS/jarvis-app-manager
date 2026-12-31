@@ -38,3 +38,25 @@ pub fn as_json() -> Value {
         "path": backend.path
     })).collect::<Vec<_>>()})
 }
+
+pub fn friendly_report() -> String {
+    scan().into_iter().map(|backend| match backend.id {
+        "yam" if backend.path.is_some() => "YAM — менеджер плагинов установлен и доступен.".to_owned(),
+        "yam" => "YAM — не найден. Каталог приложений недоступен.".to_owned(),
+        "opkg" if backend.path.is_some() => format!("Entware — найден {}. Список будет проверен отдельно.", backend.path.unwrap_or_default()),
+        "opkg" => "Entware — не установлен или не настроен. Это необязательный дополнительный каталог программ.".to_owned(),
+        _ => format!("{} — {}", backend.name, backend.status),
+    }).collect::<Vec<_>>().join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reports_both_package_managers_in_plain_language() {
+        let report = friendly_report();
+        assert!(report.contains("YAM"));
+        assert!(report.contains("Entware"));
+    }
+}
